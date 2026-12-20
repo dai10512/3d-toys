@@ -1,32 +1,53 @@
 # 3d-toys
 
-コードで作るおもちゃの 3D モデル（3D プリンター用 STL・ゲーム用 GLB）。
-3D 生成ソフト（Hunyuan3D-2 の Mac 版）は別の場所（`~/3d/Hunyuan3D-2`）に置いている。
+Python のコードだけで作る、おもちゃの 3D モデルです。同じコードから、**3D プリンター用の STL** と **ブラウザのゲーム用の GLB** を出力します。
+最初の作品は、オフロードのラジコンカーです。ゲーム「[wanwan-park](https://github.com/dai10512/wanwan-park)」の中で走り、同じ形を家庭用の 3D プリンターでも印刷できます。
 
-## hummer（オフロードのラジコンカー）
+![4方向から見たラジコンカー](hummer/preview/toy.png)
+
+## 特徴
+
+- **1つのコードから、印刷用とゲーム用を出力**：寸法やすき間はパラメーターで持ち、STL（z が上）と GLB（y が上）を座標を変えて書き出す
+- **単色ノズルでも2色に仕上がる部品分け**：車体（緑）と、車台・スペアタイヤ・窓（黒）を別の部品にし、色ごとに印刷して組み立てる
+- **はめ込みのすき間を調整できる**：ペグと穴は片側 0.25mm（`FIT`）、窓の板と凹みは片側 0.2mm（`GAP`）。プリンターの精度に合わせて変えられる
+- **印刷しやすい形**：窓の板は厚さ 2.8〜4.9mm にして強さを確保。部品は、平らな面が下になる向きに自動で回して並べる
+- **画像で確認してから印刷**：自作の簡易レンダラーで、4方向の図と印刷の配置の図を出力する
+
+## 印刷する部品（Bambu Lab A1 mini で印刷できる大きさ）
+
+![印刷用の部品の配置（真上から）](hummer/preview/parts.png)
+
+| ファイル | 色 | 大きさ（mm） | 印刷の向き | 組み立て |
+|---|---|---|---|---|
+| `body.stl` | 緑 | 60×105×46 | 屋根を上 | 底の穴に車台のペグを差す。窓の凹みに窓の板をはめる |
+| `chassis.stl` | 黒 | 79.5×117×33.8 | 底面を下（車輪は一体） | 上面の2本のペグ（直径6mm）を車体の底の穴に差す |
+| `spare.stl` | 黒 | 21.3×10.5×21.3 | 平らな面を下 | 裏のペグ（直径5mm）を車体の背面の穴に差す |
+| `windows.stl` | 黒 | 6枚 | 板の外側の面を下 | 車体の凹みにはめ込む。外面は車体とほぼ面一 |
+
+## 使い方
+
+numpy・trimesh・Pillow が入った Python 3 で、リポジトリの一番上から実行します。
+
+```sh
+pip install numpy trimesh pillow
+python hummer/src/make_toy.py hummer        # print/*.stl と game/toy.glb を作る
+python hummer/src/render_color.py hummer    # preview/toy.png（4方向の図）
+python hummer/src/render_parts.py hummer    # preview/parts.png（印刷の配置）
+python hummer/src/export_game_module.py     # toy.glb を three.js のモジュール（rc-car.mjs）にする
+```
 
 | 場所 | 中身 |
 |---|---|
-| `hummer/src/make_toy.py` | ローポリの車を作る：`make_toy.py <フォルダ>` → `print/*.stl` と `game/toy.glb` |
-| `hummer/src/render_color.py` | 4方向のプレビュー画像（`top` を付けると真上からの1枚） |
-| `hummer/src/render_parts.py` | 印刷用の配置の画像：`render_parts.py hummer` → `preview/parts.png` |
-| `hummer/src/export_game_module.py` | `toy.glb` を three.js のモジュールにする（ワンワンパークの `public/rc-car.mjs`） |
-| `hummer/print/` | 印刷用：body・chassis・spare・windows（下の表） |
-| `hummer/game/` | ゲーム用：toy.glb（窓の板は印刷用の windows と同じ形・色つき）、hummer_ai.glb（AI 生成） |
+| `hummer/src/` | モデルを作るコードと、プレビュー画像を作るコード |
+| `hummer/print/` | 印刷用の STL |
+| `hummer/game/` | ゲーム用の GLB |
+| `hummer/preview/` | プレビュー画像 |
 
-- `print/hummer_ai.stl`（128MB）は GitHub に置けないため、リポジトリに入れていない
-- 実行は Hunyuan3D-2 の venv（numpy・trimesh・PIL があればよい）：`~/3d/Hunyuan3D-2/.venv/bin/python hummer/src/make_toy.py hummer`（リポジトリの一番上で）
+## 技術
 
+Python・trimesh・NumPy・Pillow・glTF（GLB）・three.js（読み込み側）
 
-### 印刷する部品（A1 mini・単色ノズル、色ごとに別々に印刷）
+## 補足
 
-| ファイル | 色 | 数 | 印刷の向き | 組み立て |
-|---|---|---|---|---|
-| `body.stl` | 緑 | 1 | 屋根を上、底面を下 | 窓の凹み（フロントガラス・左右の窓・リアウインドウ）に windows の板をはめる。底の穴に chassis のペグを差す |
-| `chassis.stl` | 黒 | 1 | 底面を下（車輪は一体） | 上面の2本のペグ（直径6mm）を body の底の穴に差す |
-| `spare.stl` | 黒 | 1 | 平らな面（タイヤの外側）を下 | 裏のペグ（直径5mm）を body 背面の穴に差す |
-| `windows.stl` | 黒 | 6枚（フロントガラス1・側面4・リア1） | 板の外側の面を下。板どうしは間隔をあけて並べてある | body の凹みにはめ込む。外面は車体の面とほぼ面一 |
-
-- すき間：ペグと穴は片側 0.25mm、窓の板と凹みは片側 0.2mm（板は凹みより縦・横・奥行きとも 0.2mm 小さい）。きつい・ゆるいときは `make_toy.py` の `FIT`・`GAP` を変える
-- 窓の板の厚さは 2.8〜4.9mm（最低 1.2mm 以上）。窓は黒で印刷する（ゲームでは暗い青灰 35,45,60）
-- 部品の配置の画像：`hummer/preview/parts.png`
+- 実在の車のデザインを再現したものではありません。ロゴなども使っていません
+- コードは [MIT License](LICENSE) です
