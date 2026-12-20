@@ -26,9 +26,9 @@ Python のコードだけで作る、おもちゃの 3D モデルです。同じ
 
 ## データの流れと保存場所
 
-![データの分かれ方と保存場所](hummer/preview/parts-diagram.png)
+![データの分かれ方と保存場所](hummer/preview/data-structure.png)
 
-元の図は `hummer/preview/parts-diagram.drawio`（draw.io）。2ページ目は部品の組み立て図（`parts-assembly.png`）。
+元の図は `hummer/preview/data-structure.drawio`（draw.io）。2ページ目は部品の組み立て図（`parts-assembly.png`）。
 
 ## 使い方
 
