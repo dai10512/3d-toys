@@ -1,4 +1,4 @@
-"""Low-poly toy Hummer: two parts (green body + black chassis with fixed wheels).
+"""Low-poly toy Hummer: green body + black chassis (fixed wheels) + black spare tire + black window plates.
 
 Coordinates while building (mm): x = width, y = up, z = length (front = +z).
 STL files are rotated to z-up for slicers.
@@ -111,7 +111,9 @@ add += [trimesh.convex.convex_hull(np.array(                                  # 
 add += [bx(sx * 22 - 4, sx * 22 + 4, 36, 41, 50, 51.5) for sx in (-1, 1)]     # headlights
 add += [bx(-8, 8, 44, 46.5, 31, 45)]                                          # hood bulge
 # spare tire: separate black part (tire + hub + peg that plugs into the tailgate)
-spare = U([cyl_z(11, -57, -52, 0, 33), cyl_z(5, -58.5, -57, 0, 33, sections=8),
+spare_tire = cyl_z(11, -57, -52, 0, 33)
+spare_tire.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 12, [0, 0, 1], [0, 33, 0]))  # 12 sides: flat (not an edge) at the bottom, so it prints standing on its rim
+spare = U([spare_tire, cyl_z(5, -58.5, -57, 0, 33, sections=8),
            cyl_z(2.5, -52.5, -48, 0, 33, sections=16)])
 body = U([lower, cabin] + add)
 
@@ -121,43 +123,93 @@ pts = []
 for t in (0.15, 0.85):
     c = np.array([0, 64 - 21 * t, 12 + 15 * t])
     for xx in (-19, 19):
-        for d in (-1.0, 3.0):
+        for d in (-3.0, 3.0):
             pts.append(c + [xx, 0, 0] + n * d)
 cuts = [trimesh.convex.convex_hull(np.array(pts))]
 cuts += [bx(x - 1.2, x + 1.2, 28, 39, 49, 51) for x in range(-15, 16, 5)]      # grille
 cuts += [bx(sx * 26, sx * 20, 48, 60, z0, z1) for sx in (-1, 1)                # side windows
          for z0, z1 in ((-46, -24), (-20, 8))]
-cuts += [bx(-19, 19, 48, 61, -55, -51.2)]                                      # rear window
+cuts += [bx(-19, 19, 48, 61, -55, -46.8)]                                      # rear window
 cuts += [bx(sx * 26.3, sx * 28, 24, 43, z - 0.5, z + 0.5) for sx in (-1, 1)    # door lines
          for z in (-17, 11)]
 cuts += [cyl_y(3 + FIT, 21, 28.5, 0, pz) for pz in (-25, 25)]                  # peg holes
 cuts += [cyl_z(2.5 + FIT, -53, -47.5, 0, 33, sections=16)]                     # spare tire hole
 body = D([body] + cuts)
 
-for name, m in (("chassis", chassis), ("body", body), ("spare", spare)):
+# ---------- windows (black): plates that drop into the recesses, 0.2 mm gap per side ----------
+GAP = 0.2
+GLASS = [35, 45, 60, 255]
+
+
+def plate(pts, outer_normal):
+    """convex plate from points; returns (mesh in build coords, outer-face normal)."""
+    return trimesh.convex.convex_hull(np.array(pts, dtype=float)), np.array(outer_normal, dtype=float)
+
+
+plates = []
+# windshield: recess floor at d=-3 -> plate d in [-3+GAP, 0], flush with the sloped face
+wpts = []
+for t in (0.15 + GAP / 25.8, 0.85 - GAP / 25.8):
+    c = np.array([0, 64 - 21 * t, 12 + 15 * t])
+    for xx in (-19 + GAP, 19 - GAP):
+        for d in (-3.0 + GAP, 0.0):
+            wpts.append(c + [xx, 0, 0] + n * d)
+plates.append(plate(wpts, n * [0, 1, 1]))
+# side windows: floor at |x|=20, outer face follows the cabin side plane
+sn = np.array([21.0, 1.0, 0.0]) / np.linalg.norm([21.0, 1.0])
+for sx in (-1, 1):
+    for z0, z1 in ((-46, -24), (-20, 8)):
+        pp = []
+        for y in (48 + GAP, 60 - GAP):
+            xo = 25 - (y - 43) / 21
+            for z in (z0 + GAP, z1 - GAP):
+                pp += [[sx * (20 + GAP), y, z], [sx * xo, y, z]]
+        plates.append(plate(pp, sn * [sx, 1, 1]))
+# rear window: floor at z=-46.8, outer face follows the sloped rear face
+rpts = []
+for y in (48 + GAP, 61 - GAP):
+    zo = -52 + (y - 43) * 2 / 21
+    for x in (-19 + GAP, 19 - GAP):
+        rpts += [[x, y, -46.8 + GAP], [x, y, zo]]
+plates.append(plate(rpts, [0, 2.0 / 21, -1.0]))
+
+glass_game = []  # build coords, for the game model
+placed, xcur, ycur, rowh = [], 0.0, 0.0, 0.0
+for m, nn in plates:
+    glass_game.append(m.copy())
+    w = m.copy()
+    nn = nn / np.linalg.norm(nn)
+    w.apply_transform(trimesh.geometry.align_vectors(nn, [0, 0, -1]))  # outer face on the bed
+    best = min(range(90), key=lambda a: np.prod(  # spin about z to the tightest footprint
+        (w.copy().apply_transform(rot([0, 0, 1], np.radians(a))).extents[:2])))
+    w.apply_transform(rot([0, 0, 1], np.radians(best)))
+    if xcur + w.extents[0] > 150:  # wrap to a new row (bed is 180 mm)
+        xcur, ycur, rowh = 0.0, ycur + rowh + 6, 0.0
+    w.apply_translation([xcur - w.bounds[0][0], ycur - w.bounds[0][1], -w.bounds[0][2]])
+    xcur += w.extents[0] + 6
+    rowh = max(rowh, w.extents[1])
+    placed.append(w)
+windows = trimesh.util.concatenate(placed)
+windows.merge_vertices()
+
+for name, m in (("chassis", chassis), ("body", body), ("spare", spare), ("windows", windows)):
     print(f"{name}: watertight={m.is_watertight} faces={len(m.faces)} "
           f"size_mm={m.extents.round(1).tolist()}", flush=True)
-    s = m.copy()
-    s.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
-    s.apply_translation([0, 0, -s.bounds[0][2]])
+    if name == "windows":
+        s = m.copy()  # already laid out z-up on the bed
+        print("  plates:", [p.extents.round(1).tolist() for p in placed],
+              "watertight each:", [p.is_watertight for p in placed], flush=True)
+    else:
+        s = m.copy()
+        s.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+        s.apply_translation([0, 0, -s.bounds[0][2]])
     s.export(os.path.join(print_dir, f"{name}.stl"))
 
 body.visual.face_colors = [110, 150, 70, 255]
 chassis.visual.face_colors = [45, 45, 45, 255]
 spare.visual.face_colors = [45, 45, 45, 255]
-# game-only window glass: thin dark panels at the bottom of each window recess
-# (not part of the STL files, so printing is unchanged)
-gpts = []
-for t in (0.15, 0.85):
-    c = np.array([0, 64 - 21 * t, 12 + 15 * t])
-    for xx in (-19, 19):
-        for d in (-1.0, -0.6):
-            gpts.append(c + [xx, 0, 0] + n * d)
-glass = [trimesh.convex.convex_hull(np.array(gpts))]
-glass += [bx(sx * 20, sx * 20.6, 48, 60, z0, z1) for sx in (-1, 1)
-          for z0, z1 in ((-46, -24), (-20, 8))]
-glass += [bx(-19, 19, 48, 61, -51.6, -51.2)]
-glass = trimesh.util.concatenate(glass)
+# game model uses the same window plates as the print (glass colour)
+glass = trimesh.util.concatenate(glass_game)
 glass.visual.face_colors = [35, 45, 60, 255]
 trimesh.util.concatenate([body, chassis, spare, glass]).export(os.path.join(game_dir, "toy.glb"))
 print("saved", root)

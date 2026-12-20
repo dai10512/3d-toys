@@ -4,7 +4,8 @@ import trimesh
 from PIL import Image
 
 src, out = sys.argv[1], sys.argv[2]
-S = 512
+single = len(sys.argv) > 3 and sys.argv[3] == "top"  # one large view from above (print layout)
+S = 1000 if single else 512
 
 scene = trimesh.load(src)
 mesh = scene.dump(concatenate=True) if isinstance(scene, trimesh.Scene) else scene
@@ -70,8 +71,11 @@ def render(yaw, pitch):
     return img.astype(np.uint8)
 
 
-views = [(0, 0.3), (np.pi / 2, 0.3), (np.pi, 0.3), (-np.pi / 4, 0.6)]
-imgs = [render(y, p) for y, p in views]
-grid = np.vstack([np.hstack(imgs[:2]), np.hstack(imgs[2:])])
+if single:
+    grid = render(0, -0.35)
+else:
+    views = [(0, 0.3), (np.pi / 2, 0.3), (np.pi, 0.3), (-np.pi / 4, 0.6)]
+    imgs = [render(y, p) for y, p in views]
+    grid = np.vstack([np.hstack(imgs[:2]), np.hstack(imgs[2:])])
 Image.fromarray(grid).save(out)
 print("saved", out)
