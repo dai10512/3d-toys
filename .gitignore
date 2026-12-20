@@ -1,0 +1,4 @@
+.DS_Store
+.claude/
+# 100MB を超え GitHub に置けない。game/hummer_ai.glb から作り直せる
+hummer/print/hummer_ai.stl
