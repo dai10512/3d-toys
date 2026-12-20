@@ -24,6 +24,12 @@ Python のコードだけで作る、おもちゃの 3D モデルです。同じ
 | `spare.stl` | 黒 | 21.3×10.5×21.3 | 平らな面を下 | 裏のペグ（直径5mm）を車体の背面の穴に差す |
 | `windows.stl` | 黒 | 6枚 | 板の外側の面を下 | 車体の凹みにはめ込む。外面は車体とほぼ面一 |
 
+## データの流れと保存場所
+
+![データの分かれ方と保存場所](hummer/preview/parts-diagram.png)
+
+元の図は `hummer/preview/parts-diagram.drawio`（draw.io）。2ページ目は部品の組み立て図（`parts-assembly.png`）。
+
 ## 使い方
 
 numpy・trimesh・Pillow が入った Python 3 で、リポジトリの一番上から実行します。
