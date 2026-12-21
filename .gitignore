@@ -2,3 +2,6 @@
 .claude/
 # 100MB を超え GitHub に置けない。game/hummer_ai.glb から作り直せる
 hummer/print/hummer_ai.stl
+# AI（Hunyuan3D-2）で生成したモデル。実在の車に近く、生成ツールのライセンスもあるため公開しない（手元にだけ置く）
+hummer/game/hummer_ai.glb
+hummer/preview/hummer_ai.png
