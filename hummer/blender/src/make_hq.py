@@ -63,6 +63,79 @@ def mat(name, color, rough=0.5, metal=0.0, coat=0.0, emit=None, emit_power=0.0, 
     return m
 
 
+def grime(m, mud_h, dust):
+    """汚れ：下ほど泥がはね（mud_h mm より下）、全体にうっすら砂ぼこり、くぼみに汚れがたまる。
+    座標は親の空オブジェクト（mm）で取る。build() の最後に Texture Coordinate の object を親に向ける。"""
+    nt = m.node_tree
+    p = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    N = nt.nodes.new
+    L = nt.links.new
+    tc = N("ShaderNodeTexCoord")
+    sep = N("ShaderNodeSeparateXYZ")
+    L(tc.outputs["Object"], sep.inputs[0])
+    height = N("ShaderNodeMapRange")            # mud_h で 0、そこから 16mm 下で 1
+    height.inputs["From Min"].default_value = mud_h
+    height.inputs["From Max"].default_value = mud_h - 16
+    L(sep.outputs["Z"], height.inputs["Value"])
+    splat = N("ShaderNodeTexNoise")             # 泥はねのまだら
+    splat.inputs["Scale"].default_value = 0.09
+    splat.inputs["Detail"].default_value = 10
+    splat.inputs["Roughness"].default_value = 0.65
+    L(tc.outputs["Object"], splat.inputs["Vector"])
+    splat_m = N("ShaderNodeMapRange")
+    splat_m.inputs["From Min"].default_value = 0.42
+    splat_m.inputs["From Max"].default_value = 0.62
+    L(splat.outputs["Fac"], splat_m.inputs["Value"])
+    mud = N("ShaderNodeMath")
+    mud.operation = "MULTIPLY"
+    L(height.outputs["Result"], mud.inputs[0])
+    L(splat_m.outputs["Result"], mud.inputs[1])
+    ao = N("ShaderNodeAmbientOcclusion")        # くぼみ・すき間の汚れ
+    ao.inputs["Distance"].default_value = 0.003
+    ao.only_local = True
+    cav = N("ShaderNodeMath")
+    cav.operation = "MULTIPLY_ADD"
+    L(ao.outputs["AO"], cav.inputs[0])
+    cav.inputs[1].default_value = -0.6
+    cav.inputs[2].default_value = 0.6 + dust
+    fac = N("ShaderNodeMath")
+    fac.operation = "ADD"
+    fac.use_clamp = True
+    L(mud.outputs[0], fac.inputs[0])
+    L(cav.outputs[0], fac.inputs[1])
+    # 乾いた砂ぼこりと、濡れた泥を混ぜた色
+    tone = N("ShaderNodeTexNoise")
+    tone.inputs["Scale"].default_value = 0.25
+    L(tc.outputs["Object"], tone.inputs["Vector"])
+    dirt = N("ShaderNodeMix")
+    dirt.data_type = "RGBA"
+    L(tone.outputs["Fac"], dirt.inputs["Factor"])
+    dirt.inputs["A"].default_value = (0.26, 0.21, 0.15, 1)
+    dirt.inputs["B"].default_value = (0.08, 0.06, 0.04, 1)
+    col = N("ShaderNodeMix")
+    col.data_type = "RGBA"
+    L(fac.outputs[0], col.inputs["Factor"])
+    col.inputs["A"].default_value = p.inputs["Base Color"].default_value
+    L(dirt.outputs["Result"], col.inputs["B"])
+    L(col.outputs["Result"], p.inputs["Base Color"])
+    rough_src = p.inputs["Roughness"].links[0].from_socket if p.inputs["Roughness"].links else None
+    rmix = N("ShaderNodeMix")
+    L(fac.outputs[0], rmix.inputs["Factor"])
+    if rough_src:
+        L(rough_src, rmix.inputs["A"])
+    else:
+        rmix.inputs["A"].default_value = p.inputs["Roughness"].default_value
+    rmix.inputs["B"].default_value = 0.92
+    L(rmix.outputs["Result"], p.inputs["Roughness"])
+    if p.inputs["Coat Weight"].default_value > 0:   # 汚れた所はつやを消す
+        cw = N("ShaderNodeMath")
+        cw.operation = "SUBTRACT"
+        cw.use_clamp = True
+        cw.inputs[0].default_value = p.inputs["Coat Weight"].default_value
+        L(fac.outputs[0], cw.inputs[1])
+        L(cw.outputs[0], p.inputs["Coat Weight"])
+
+
 def make_materials():
     mat("paint", (0.15, 0.29, 0.06), rough=0.32, coat=1.0, noise=0.04)          # 緑の塗装（クリアコート）
     mat("plastic_black", (0.018, 0.018, 0.02), rough=0.55, noise=0.1)           # 車台・バンパーの黒い樹脂
@@ -70,11 +143,20 @@ def make_materials():
     mat("rim", (0.06, 0.06, 0.065), rough=0.35, metal=0.6)                     # ガンメタのホイール
     mat("chrome", (0.85, 0.86, 0.88), rough=0.07, metal=1.0)                   # ライトの縁・ボルト
     mat("alu", (0.62, 0.63, 0.65), rough=0.3, metal=1.0)                       # ルーフラック・ウインチ
-    mat("glass", (0.012, 0.016, 0.02), rough=0.03, coat=1.0)                   # 濃い色の窓（中は見せない）
-    mat("lens", (0.9, 0.92, 0.95), rough=0.05, emit=(1.0, 0.95, 0.85), emit_power=1.5)  # ヘッドライト
-    mat("red_lens", (0.5, 0.01, 0.01), rough=0.08, coat=1.0, emit=(1, 0.05, 0.03), emit_power=0.6)
+    mat("glass", (0.82, 0.9, 0.88), rough=0.0, transmission=1.0, ior=1.5)      # 薄く緑がかった透明の窓
+    mat("clear", (1.0, 1.0, 1.0), rough=0.0, transmission=1.0, ior=1.5)        # ライトのレンズ
+    mat("lens", (0.9, 0.92, 0.95), rough=0.05, emit=(1.0, 0.95, 0.85), emit_power=1.5)  # ライトバー
+    mat("bulb", (1, 1, 1), rough=0.2, emit=(1.0, 0.92, 0.8), emit_power=3.0)
+    mat("red_lens", (0.5, 0.01, 0.01), rough=0.08, coat=1.0, emit=(1, 0.05, 0.03), emit_power=0.3)
     mat("amber_lens", (0.8, 0.3, 0.02), rough=0.08, coat=1.0)
     mat("mirror", (0.9, 0.9, 0.92), rough=0.02, metal=1.0)
+    mat("interior", (0.03, 0.03, 0.032), rough=0.6, noise=0.1)                 # 内装の樹脂
+    mat("fabric", (0.045, 0.043, 0.04), rough=0.95, noise=0.05)                # シート・床の布
+    mat("caliper", (0.55, 0.04, 0.03), rough=0.35, coat=0.6)                   # ブレーキのキャリパー
+    mat("plate", (0.85, 0.85, 0.8), rough=0.4)                                 # ナンバープレートの地
+    for name, mud_h, dust in (("paint", 36, 0.03), ("plastic_black", 32, 0.1), ("rubber", 18, 0.06),
+                              ("rim", 20, 0.08), ("alu", 30, 0.05), ("caliper", 20, 0.1)):
+        grime(MATS[name], mud_h, dust)
 
 
 # ---------- メッシュを作る道具 ----------
@@ -124,8 +206,11 @@ def cyl(name, r, depth, loc, axis="X", seg=48, material=None, r2=None):
 def lathe(name, profile, seg=96, material=None, loc=(0, 0, 0), side=1):
     """(半径, x) の折れ線を x 軸まわりに回した回転体。side=-1 で左右を反転。"""
     bm = bmesh.new()
+    closed = len(profile) > 2 and profile[0] == profile[-1]   # 閉じた断面は、最後の点を重ねずに輪にする
+    if closed:
+        profile = profile[:-1]
     verts = [bm.verts.new((side * x, 0.0, r)) for r, x in profile]
-    edges = [bm.edges.new((verts[i], verts[i + 1])) for i in range(len(verts) - 1)]
+    edges = [bm.edges.new((verts[i], verts[(i + 1) % len(verts)])) for i in range(len(verts) - (0 if closed else 1))]
     bmesh.ops.spin(bm, geom=verts + edges, cent=(0, 0, 0), axis=(1, 0, 0), angle=TAU, steps=seg, use_merge=True)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
@@ -213,6 +298,20 @@ def tire(name, cx, cy, side, r=WR, w=WW):
     union(name, [t, lug])
     t.data.materials.clear()
     t.data.materials.append(MATS["rubber"])
+    # 外側の側面に、浮き出た文字の帯の代わりの小さな凸を並べる
+    bm = bmesh.new()
+    band_r = (ri + body_r - 2.2) / 2
+    for k in range(48):
+        if k % 12 in (10, 11):      # 文字の切れ目
+            continue
+        a = TAU * k / 48
+        g = bmesh.ops.create_cube(bm, size=1.0)["verts"]
+        bmesh.ops.scale(bm, vec=(0.35, 0.8 + 0.5 * (k % 3 == 0), 1.4), verts=g)
+        bmesh.ops.translate(bm, vec=(side * (hw + 0.1), 0, band_r), verts=g)
+        bmesh.ops.rotate(bm, cent=(0, 0, 0), matrix=Matrix.Rotation(a, 4, "X"), verts=g)
+    band = new_obj(f"{name}_letters", bm, "rubber")
+    with bpy.context.temp_override(active_object=t, selected_editable_objects=[t, band], object=t):
+        bpy.ops.object.join()
     finish(t, width=0, angle=40)
     t.location = (cx, cy, r)
     return t
@@ -222,14 +321,16 @@ def wheel(name, cx, cy, side):
     """深いリムに6本スポーク、ビードロックの輪とボルト、中央のキャップ。"""
     parts = []
     hw = WW / 2
-    rim = lathe(f"{name}_rim", [(6.0, -hw + 1.0), (10.9, -hw + 1.0), (10.9, hw - 0.6),
-                                (10.0, hw - 0.2), (9.2, hw - 1.4), (8.6, hw - 1.6), (3.2, hw - 2.6), (3.2, -hw + 2)],
+    # 筒の形のリム（中は空洞）。スポークの間から奥のブレーキが見える
+    rim = lathe(f"{name}_rim", [(10.0, -hw + 1.0), (10.9, -hw + 1.0), (10.9, hw - 0.6), (10.0, hw - 0.2),
+                                (9.2, hw - 1.4), (8.6, hw - 1.6), (3.2, hw - 2.6), (3.2, hw - 3.8), (9.6, hw - 3.0),
+                                (10.0, -hw + 1.0)],
                 seg=96, material="rim", side=side)
     # スポークの間を抜く
     holes = []
     for k in range(6):
         a = TAU * k / 6 + TAU / 12
-        c = cyl("hole", 1.9, 8.0, (side * (hw - 2), 0, 0), "X", seg=32, r2=2.3)
+        c = cyl("hole", 1.9, 4.0, (side * (hw - 2.4), 0, 0), "X", seg=32, r2=2.3)
         c.data.transform(Matrix.Translation((0, 0, 6.0)))
         c.data.transform(Matrix.Rotation(a, 4, "X"))
         holes.append(c)
@@ -247,6 +348,14 @@ def wheel(name, cx, cy, side):
         b.data.transform(Matrix.Rotation(a, 4, "X"))
         b.data.shade_smooth()
         parts.append(b)
+    rotor = lathe(f"{name}_rotor", [(3.0, hw - 5.4), (8.2, hw - 5.4), (8.2, hw - 4.6), (3.0, hw - 4.6), (3.0, hw - 5.4)],
+                  seg=64, material="alu", side=side)
+    rotor.data.shade_smooth()
+    xs = sorted((side * (hw - 6.6), side * (hw - 4.0)))
+    cal = box(f"{name}_caliper", xs[0], xs[1], -2.8, 2.8, 6.4, 9.5, "caliper")
+    cal.data.transform(Matrix.Rotation(0.5, 4, "X"))
+    finish(cal, width=0.5, seg=3)
+    parts += [rotor, cal]
     cap = lathe(f"{name}_cap", [(0.01, hw - 0.6), (2.6, hw - 0.9), (3.0, hw - 1.6), (3.0, hw - 2.6)],
                 seg=48, material="chrome", side=side)
     cap.data.shade_smooth()
@@ -266,7 +375,10 @@ def build_body():
     bulge = box("bulge", -8, 8, -45, -31, 44, 47)
     body = union("body", [lower, cabin, hood, bulge])
 
-    cut = []
+    # 室内をくり抜く（壁の厚さ約 1.3mm）。窓は透明にして、中のシートやハンドルを見せる
+    cut = [hull("interior_cut", [(sx * 23.6, -25, 30) for sx in (-1, 1)] + [(sx * 23.8, -25, 44) for sx in (-1, 1)] +
+                [(sx * 21.4, -11.5, 62.6) for sx in (-1, 1)] + [(sx * 22.4, 48.7, 62.6) for sx in (-1, 1)] +
+                [(sx * 23.8, 50.6, 44) for sx in (-1, 1)] + [(sx * 23.6, 50.6, 30) for sx in (-1, 1)])]
     for sy in (-1, 1):  # 丸いタイヤハウス
         for sx in (-1, 1):
             cut.append(cyl("arch", 20.5, 14, (sx * 27, sy * WY, WR + 1.5), "X", seg=64))
@@ -275,13 +387,14 @@ def build_body():
     def ws(t, xx, d):
         c = Vector((0, -12 - 15 * t, 64 - 21 * t))
         return c + Vector((xx, 0, 0)) + n * d
-    cut.append(hull("ws_cut", [ws(t, xx, d) for t in (0.12, 0.88) for xx in (-19.5, 19.5) for d in (-1.2, 3)]))
+    # 窓の穴（壁を突き抜ける）。ガラスは外から 0.25〜1.2mm 奥に収める
+    cut.append(hull("ws_cut", [ws(t, xx, d) for t in (0.12, 0.88) for xx in (-19.5, 19.5) for d in (-6, 3)]))
     for sx in (-1, 1):
         for y0, y1 in ((-8, 20), (24, 46)):
-            cut.append(hull("side_cut", [(sx * (25 - (z - 43) / 21 - 1.2), y, z) for y in (y0, y1) for z in (48, 60)] +
+            cut.append(hull("side_cut", [(sx * (25 - (z - 43) / 21 - 4), y, z) for y in (y0, y1) for z in (48, 60)] +
                             [(sx * 30, y, z) for y in (y0, y1) for z in (48, 60)]))
     cut.append(hull("rear_cut", [(x, y, z) for x in (-19, 19) for z in (48, 61)
-                                 for y in (52 - (z - 43) * 2 / 21 - 1.2, 60)]))
+                                 for y in (52 - (z - 43) * 2 / 21 - 4, 60)]))
     # グリルの溝
     for x in range(-15, 16, 5):
         cut.append(box("grille", x - 1.1, x + 1.1, -52, -48.8, 27.5, 39.5))
@@ -295,7 +408,7 @@ def build_body():
     cut.append(box("hood_line", -25, 25, -27.6, -27.1, 44, 47))
     # ヘッドライト・テールランプの凹み
     for sx in (-1, 1):
-        cut.append(cyl("hl_cut", 4.6, 4, (sx * 20.5, -50, 37.5), "Y", seg=48))
+        cut.append(cyl("hl_cut", 4.6, 8, (sx * 20.5, -50, 37.5), "Y", seg=48))   # 奥に反射鏡を入れる深さ
         cut.append(box("tl_cut", sx * 18 - 3.3, sx * 18 + 3.3, 51, 53, 34, 42))
     boolean(body, cut)
     body.data.materials.clear()
@@ -327,10 +440,19 @@ def build_details():
         bez.location = (sx * 20.5, -48.0, 37.5)
         bez.data.shade_smooth()
         lens = lathe("hl_lens", [(0.01, 1.8), (2.0, 1.65), (3.0, 1.2), (3.4, 0.3), (3.4, 0), (0.01, 0)], seg=64,
-                     material="lens")
+                     material="clear")
         lens.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
         lens.location = (sx * 20.5, -48.0, 37.5)
         lens.data.shade_smooth()
+        # 透明なレンズの奥に、クロームの反射鏡と電球
+        refl = lathe("hl_reflector", [(4.4, 0.1), (3.6, -0.6), (2.4, -1.4), (1.0, -1.9), (0.6, -1.95)], seg=64,
+                     material="chrome")
+        refl.data.transform(Matrix.Rotation(-math.pi / 2, 4, "Z"))
+        refl.location = (sx * 20.5, -48.0, 37.5)
+        refl.data.shade_smooth()
+        bulb = cyl("hl_bulb", 0.55, 1.4, (sx * 20.5, -47.0, 37.5), "Y", seg=24, material="bulb", r2=0.35)
+        bulb.data.shade_smooth()
+        out += [refl, bulb]
         ind = box("indicator", sx * 24.6 - 1.6, sx * 24.6 + 1.6, -51.0, -49.6, 30, 33, "amber_lens")
         finish(ind, width=0.5, seg=3)
         tl = box("tail_light", sx * 18 - 3.0, sx * 18 + 3.0, 51.2, 52.6, 34.3, 41.7, "red_lens")
@@ -388,6 +510,110 @@ def build_details():
         v = box("vent", x - 1.6, x + 1.6, -44.6, -43.6, 46.0, 47.3, "plastic_black")
         finish(v, width=0.3)
         out.append(v)
+    return out
+
+
+def build_extras(ws):
+    """実車らしさを足す小物：ワイパー・ナンバー・ヒンジ・給油口・アンテナ・泥よけ・フェンダーのボルト。"""
+    out = []
+    for xx in (-17.0, 2.0):  # ワイパー（腕と、ガラスに沿うブレード）
+        out.append(tube("wiper_arm", [ws(0.9, xx + 3, 0.5), ws(0.84, xx + 2, 0.6), ws(0.5, xx + 8, 0.6)], 0.3,
+                        "plastic_black"))
+        out.append(tube("wiper_blade", [ws(0.8, xx, 0.45), ws(0.42, xx + 9, 0.45)], 0.35, "plastic_black"))
+    for name, x0, y0, y1 in (("plate_f", -19, -57.4, -57.0), ("plate_r", 8, 55.0, 55.4)):  # ナンバープレート
+        frame = box(f"{name}_frame", x0 - 0.5, x0 + 10.5, y0 - 0.1, y1 + 0.1, 16.0, 22.0, "plastic_black")
+        finish(frame, width=0.3)
+        face_y = (y0 - 0.25, y0) if y0 < 0 else (y1, y1 + 0.25)
+        face = box(name, x0, x0 + 10, *face_y, 16.5, 21.5, "plate")
+        finish(face, width=0.25)
+        out += [frame, face]
+        for k in range(5):  # 浮き出た文字の代わりの小さな凸
+            c = box(f"{name}_char", x0 + 1.2 + k * 1.7, x0 + 2.4 + k * 1.7, face_y[0] - 0.15 if y0 < 0 else face_y[1],
+                    face_y[0] if y0 < 0 else face_y[1] + 0.15, 17.6, 20.4, "interior")
+            out.append(c)
+    for sx in (-1, 1):
+        for y, zs in ((-11, (28.5, 39)), (17, (35.5, 40.5))):  # ドアのヒンジ（フェンダーを避ける）
+            for z in zs:
+                h = box("hinge", sx * 26.9, sx * 27.7, y - 2.2, y + 0.6, z, z + 2.6, "plastic_black")
+                finish(h, width=0.3)
+                pin = cyl("hinge_pin", 0.35, 3.2, (sx * 27.8, y - 0.8, z + 1.3), "Z", seg=12, material="chrome")
+                out += [h, pin]
+        for sy in (-1, 1):  # 泥よけ（タイヤの後ろ）
+            yb = -17.8 if sy < 0 else 55.6
+            f = box("mudflap", sx * 24.5, sx * 31.5, yb, yb + 0.7, 6, 22, "rubber")
+            finish(f, width=0.25)
+            out.append(f)
+            for k in range(-4, 5):  # オーバーフェンダーのボルト
+                a = k * math.radians(17)
+                y, z = sy * WY + 22.2 * math.sin(a), WR + 1.5 + 22.2 * math.cos(a)
+                if abs(y) > 50.5 or z < 23.5:
+                    continue
+                b = cyl("flare_bolt", 0.45, 0.5, (sx * 30.1, y, z), "X", seg=12, material="chrome")
+                b.data.shade_smooth()
+                out.append(b)
+    cap = cyl("fuel_cap", 1.6, 0.6, (-25.0, 48.3, 46.2), "X", seg=32, material="alu")
+    cap.data.shade_smooth()
+    out.append(cap)
+    out.append(tube("antenna", [(-26, -29, 45.0), (-26, -29.3, 62), (-26, -29.6, 80)], 0.15, "plastic_black"))
+    base = cyl("antenna_base", 0.9, 1.2, (-26, -29, 44.6), "Z", seg=16, material="plastic_black")
+    out.append(base)
+    return out
+
+
+def build_interior():
+    """窓から見える室内：ダッシュボード・ハンドル・シート・床・ルームミラー。左ハンドル。"""
+    out = []
+    dash = hull("dashboard", [(sx * 23.2, y, z) for sx in (-1, 1)
+                              for y, z in ((-23, 36), (-22.5, 46), (-19, 46.5), (-17.5, 43.5), (-18.5, 36))], "interior")
+    finish(dash, width=0.8, seg=3)
+    hood = box("gauge_hood", -15, -7, -21.5, -18, 45.5, 47.8, "interior")
+    finish(hood, width=0.6, seg=3)
+    out += [dash, hood]
+    for k, x in enumerate((-13, -9)):  # メーター
+        g = cyl("gauge", 1.5, 0.3, (x, -17.9, 44.8), "Y", seg=32, material="mirror")
+        out.append(g)
+    # ハンドル：柱とリムとスポーク
+    c0, c1 = Vector((-11, -19.5, 43.5)), Vector((-11, -14.5, 48))
+    out.append(tube("steering_column", [c0, c1], 0.8, "interior"))
+    ax = (c1 - c0).normalized()
+    rot = Vector((1, 0, 0)).rotation_difference(ax).to_matrix().to_4x4()
+    prof = [(4.2 + 0.55 * math.cos(a), 0.55 * math.sin(a)) for a in [TAU * i / 16 for i in range(17)]]
+    wheel_rim = lathe("steering_wheel", prof, seg=64, material="interior")
+    wheel_rim.data.transform(rot)
+    wheel_rim.location = c1
+    wheel_rim.data.shade_smooth()
+    out.append(wheel_rim)
+    for a in (math.pi / 2, math.pi * 7 / 6, math.pi * 11 / 6):
+        tip = Vector((0, 4.0 * math.cos(a), 4.0 * math.sin(a)))
+        out.append(tube("steering_spoke", [c1, c1 + (rot @ tip)], 0.4, "interior"))
+    floor = box("carpet", -23.4, 23.4, -24.8, 50.4, 30, 30.5, "fabric")
+    console = box("console", -2.8, 2.8, -18.5, 8, 30, 37, "interior")
+    finish(console, width=0.8, seg=3)
+    out += [floor, console]
+    for cx in (-11, 11):  # 前のシート
+        out += seat(cx, -4, 7, 14)
+    out += seat(0, 26, 40, 42)  # 後ろのベンチシート
+    rv = box("rearview", -2.5, 2.5, -12.4, -11.6, 59.5, 61, "plastic_black")
+    finish(rv, width=0.3)
+    out.append(rv)
+    return out
+
+
+def seat(cx, y0, y1, w):
+    """座面と、少し倒した背もたれ、ヘッドレスト。"""
+    hw = w / 2
+    cushion = box("seat_cushion", cx - hw, cx + hw, y0, y1, 30.5, 35.5, "fabric")
+    finish(cushion, width=1.5, seg=4)
+    back = hull("seat_back", [(cx + sx * hw, y, z) for sx in (-1, 1)
+                              for y, z in ((y1 - 3.5, 34), (y1, 34), (y1 + 2.5, 53), (y1 + 0.2, 53))], "fabric")
+    finish(back, width=1.5, seg=4)
+    out = [cushion, back]
+    for hx in ([cx] if w < 20 else [cx - 11, cx + 11]):
+        hr = box("headrest", hx - 3.5, hx + 3.5, y1 + 0.8, y1 + 3.3, 54, 58, "fabric")
+        finish(hr, width=1.0, seg=4)
+        out.append(hr)
+        for px in (-2, 2):
+            out.append(tube("headrest_post", [(hx + px, y1 + 2.0, 52.5), (hx + px, y1 + 2.1, 54.5)], 0.25, "chrome"))
     return out
 
 
@@ -465,7 +691,8 @@ def build():
     bpy.ops.wm.read_homefile(use_empty=True)
     make_materials()
     body, n, ws = build_body()
-    objs = [body] + build_glass(n, ws) + build_details() + build_chassis() + build_spare()
+    objs = [body] + build_glass(n, ws) + build_details() + build_extras(ws) + build_interior() + build_chassis() + \
+        build_spare()
     for sx in (-1, 1):
         for sy in (-1, 1):
             objs.append(tire("tire", sx * WX, sy * WY, sx))
@@ -474,6 +701,10 @@ def build():
     for ob in objs:
         ob.parent = root
     root.scale = (0.001,) * 3      # 実物のおもちゃの大きさ（m）
+    for m in MATS.values():        # 汚れの座標を親（mm）で取る
+        for nd in m.node_tree.nodes:
+            if nd.type == "TEX_COORD":
+                nd.object = root
     print("objects:", len(objs))
     return root
 
