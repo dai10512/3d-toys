@@ -333,7 +333,7 @@ def build(level):
     chassis = prism(rounded([(-22, -42.4), (22, -42.4), (22, 42.4), (-22, 42.4)], 7), 5.4, FLOOR)
     cut(chassis, *arches)
     for y in WHEEL_Y:
-        union(chassis, bx(-14.4, 14.4, y - 5.4, y + 5.4, 5.4, 17.2))
+        union(chassis, bx(-15.4, 15.4, y - 5.4, y + 5.4, 5.4, 17.2))
     for y in PEG_Y:
         union(chassis, prism(circle(3.5, 48, (0, y)), 7, 16.4))
     ribs = {}                                     # 部品の名前 → 圧入リブ
@@ -413,7 +413,7 @@ def check(named):
         ok &= good
         print(f"CHECK {'ok' if good else 'NG'} {name}: open_edges={bad} volume={vol:.0f} islands={islands} "
               f"tris={sum(len(p.vertices) - 2 for p in o.data.polygons)}")
-    boxes = {n: [[f([v.co[i] for v in o.data.vertices]) for i in range(3)] for f in (min, max)] for n, o in named}
+    boxes = {n: bounds(o) for n, o in named}
     for i, (na, a) in enumerate(named):
         for nb, b in named[i + 1:]:
             (al, ah), (bl, bh) = boxes[na], boxes[nb]

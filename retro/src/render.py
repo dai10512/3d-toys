@@ -25,6 +25,10 @@ if VIEW == "exploded":
     shift = {"body": 30, "chassis": -12, "windows": 62, "trim": -12}
     for name, dz in shift.items():
         bpy.data.objects[name].location.z = dz
+    # グリルは窓と一緒に上げず、車体の前へ出す
+    for v in bpy.data.objects["windows"].data.vertices:
+        if v.co.z < 28:
+            v.co += Vector((0, -16, shift["body"] - shift["windows"]))
     # 飾りは、車台の高さのまま、1つずつ外へ離す
     trim = bpy.data.objects["trim"]
     bm = bmesh.new()
