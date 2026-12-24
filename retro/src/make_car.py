@@ -132,6 +132,21 @@ def lathe(profile, n):
     return obj("lathe", bm)
 
 
+def rib(p, out, along, length, half=1.6):
+    """ペグの面の点 p から along へ伸びる三角のリブ。先の 2.5mm は斜めに細くして入れやすくする。"""
+    p, out, along = Vector(p), Vector(out), Vector(along)
+    side = out.cross(along) * half
+    bm = bmesh.new()
+    rings = [[bm.verts.new(p + along * t + q) for q in (side - out * 0.7, out * reach, -side - out * 0.7)]
+             for t, reach in ((0, FIT + RIB), (length - 2.5, FIT + RIB), (length, -0.05))]
+    bm.faces.new(rings[0])
+    bm.faces.new(rings[-1])
+    for a, b in zip(rings, rings[1:]):
+        for k in range(3):
+            bm.faces.new((a[k - 1], a[k], b[k], b[k - 1]))
+    return obj("rib", bm)
+
+
 def place(o, m):
     o.data.transform(m)
     if m.determinant() < 0:
@@ -287,6 +302,7 @@ def build(level):
     # バンパー：車体の面に沿って巻き、裏の四角いペグ2本で留める
     big = inflated(base, 2.6)
     clear = inflated(base, GAP)
+    bumper_ribs = []
     for sy in (-1, 1):
         y0, y1 = sorted((sy * 43.5, sy * 60))
         b = common(bx(-40, 40, y0, y1, 11.2, 15.6), big)
@@ -298,6 +314,8 @@ def build(level):
             union(b, bx(hx - 2, hx + 2, p0, p1, 11.2, 14.4))
             h0, h1 = sorted((sy * 42.6, sy * 60))
             cut(body, bx(hx - 2 - FIT, hx + 2 + FIT, h0, h1, 11.2 - FIT, 14.4 + FIT))
+        bumper_ribs.append((b, [rib((sx * 11 + e * 2, sy * 48.5, 12.8), (e, 0, 0), (0, -sy, 0), 5.3, 1.2)
+                                for sx in (-1, 1) for e in (-1, 1)]))
         parts["trim"].append((b, Matrix.Translation((0, 0, -11.2))))
 
     # 底・タイヤハウス・車軸の溝・ペグの穴
@@ -312,21 +330,17 @@ def build(level):
         cut(body, prism(circle(3.5 + FIT, 48, (0, y)), 0, 17.5))
 
     # 車台：床板と車軸の受けとペグ
-    chassis = prism(rounded([(-22, -43), (22, -43), (22, 43), (-22, 43)], 7), 5.4, FLOOR)
+    chassis = prism(rounded([(-22, -42.4), (22, -42.4), (22, 42.4), (-22, 42.4)], 7), 5.4, FLOOR)
     cut(chassis, *arches)
     for y in WHEEL_Y:
         union(chassis, bx(-14.4, 14.4, y - 5.4, y + 5.4, 5.4, 17.2))
     for y in PEG_Y:
         union(chassis, prism(circle(3.5, 48, (0, y)), 7, 16.4))
-    ribs = []
-    for y in PEG_Y:                               # 圧入リブ（先は細くして入れやすく）
-        for a in (90, 210, 330):
-            t = math.radians(a)
-            tip = 3.5 + FIT + RIB
-            c = Vector((math.cos(t), math.sin(t)))
-            s = Vector((-c.y, c.x))
-            tri = [c * 2.8 + s * 0.7, c * tip, c * 2.8 - s * 0.7]
-            ribs.append(prism([(p.x, p.y + y) for p in tri], 7.5, 14.5))
+    ribs = {}                                     # 部品の名前 → 圧入リブ
+    ribs.update((b.name, r) for b, r in bumper_ribs)
+    ribs[chassis.name] = [
+        rib((3.5 * math.cos(a), y + 3.5 * math.sin(a), 8), (math.cos(a), math.sin(a), 0), (0, 0, 1), 8.2)
+        for y in PEG_Y for a in (math.radians(d) for d in (90, 210, 330))]
 
     def dshape(r, flat):                          # 回り止めの D 形
         return [Vector((p.x, max(p.y, -flat))) for p in circle(r, 48)]
@@ -337,15 +351,16 @@ def build(level):
 
     # タイヤ：外側の面を下にして印刷する形（z = 0 が外側）
     w, r = WHEEL_W, WHEEL_R
-    tire = lathe([(0, 2.2), (6.9, 2.2), (6.9, 0), (9.2, 0), (10.6, 0.5), (11.3, 1.5), (r, 2.6),
+    tire = lathe([(0, 2.6), (5.9, 2.6), (5.9, 2.2), (6.9, 2.2), (6.9, 0), (9.2, 0), (10.6, 0.5), (11.3, 1.5), (r, 2.6),
                   (r, 3.6), (r - 0.7, 3.9), (r - 0.7, 4.4), (r, 4.7), (r, 5.9), (r - 0.7, 6.2),
                   (r - 0.7, 6.7), (r, 7.0), (r, 8.0), (11.0, 9.3), (9.8, w), (0, w)], seg)
     for i in range(24):                           # 横の溝
-        s = bx(r - 0.8, r + 2, -0.35, 0.35, -1, 3.8 if i % 2 else 2.8)
+        s = bx(r - 0.8, r + 2, -0.35, 0.35, -1, 4.15 if i % 2 else 2.8)
         cut(tire, place(s, Matrix.Rotation(2 * math.pi * i / 24, 4, "Z")))
-        s = bx(r - 0.8, r + 2, -0.35, 0.35, 6.8, w + 1)
+        s = bx(r - 0.8, r + 2, -0.35, 0.35, 6.45, w + 1)
         cut(tire, place(s, Matrix.Rotation(2 * math.pi * (i + 0.5) / 24, 4, "Z")))
     union(tire, prism(dshape(3.4, 2.4), w - 1, w + 7.6))
+    tire_ribs = [rib((3.4 * u, 3.4 * v, w + 0.5), (u, v, 0), (0, 0, 1), 6.8) for u, v in ((1, 0), (0, 1), (-1, 0))]
     cap = lathe([(0, 0), (6.9 - GAP, 0), (6.9 - GAP, 2.2), (6.2, 2.9), (4.4, 3.1), (4.0, 2.6),
                  (3.3, 2.6), (2.9, 3.2), (1.6, 3.8), (0, 4.0)], seg)
     for i in range(10):
@@ -358,8 +373,9 @@ def build(level):
             m = Matrix.Translation((sx * (WHEEL_IN + w), y, WHEEL_R)) @ Matrix(
                 ((0, 0, -sx, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
             t = place(copy(tire), m)
+            ribs[t.name] = [place(copy(q), m) for q in tire_ribs]
             parts["wheel"].append((t, m.inverted()))
-            # キャップは凹みの底（z = 2.2）に平らな面を当てる
+            # キャップは凹みの段（z = 2.2）に平らな面を当てる。中央は 0.4 深くし、印刷で垂れても浮かないようにする
             mc = Matrix.Translation((sx * (WHEEL_IN + w - 2.2), y, WHEEL_R)) @ Matrix(
                 ((0, 0, sx, 0), (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
             parts["trim"].append((place(copy(cap), mc), mc.inverted()))
@@ -428,11 +444,11 @@ def join(objs):
     return j
 
 
-def save_stl(name, items):
-    """部品を印刷の向きにして、幅 150mm に並べて保存する。"""
+def save_stl(name, items, ribs):
+    """部品を印刷の向きにして、幅 150mm に並べて保存し、書き出したファイルを読み直して検査する。"""
     placed, x, y, row = [], 0.0, 0.0, 0.0
     for o, m in items:
-        c = place(copy(o), m)
+        c = place(union(copy(o), *ribs.get(o.name, [])), m)
         lo, hi = bounds(c)
         if x and x + hi[0] - lo[0] > 150:
             x, y, row = 0.0, y + row + 5, 0.0
@@ -441,14 +457,28 @@ def save_stl(name, items):
         row = max(row, hi[1] - lo[1])
         placed.append(c)
     j = join(placed)
+    bm = bmesh.new()                              # 潰れた三角形を除く
+    bm.from_mesh(j.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-3)
+    bmesh.ops.dissolve_degenerate(bm, dist=1e-3, edges=bm.edges)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.to_mesh(j.data)
+    bm.free()
+    path = os.path.join(ROOT, "print", name + ".stl")
     bpy.ops.object.select_all(action="DESELECT")
     j.select_set(True)
-    bpy.ops.wm.stl_export(filepath=os.path.join(ROOT, "print", name + ".stl"),
-                          export_selected_objects=True, apply_modifiers=False)
-    lo, hi = bounds(j)
-    print(f"STL {name}: size_mm={[round(b - a, 1) for a, b in zip(lo, hi)]} pieces={len(placed)}")
-    for c in placed + [j]:
+    bpy.ops.wm.stl_export(filepath=path, export_selected_objects=True, apply_modifiers=False)
+    bpy.ops.wm.stl_import(filepath=path)
+    r = bpy.context.object
+    bad, vol, islands = stats(r)
+    thin = sum(p.area < 1e-9 for p in r.data.polygons)
+    good = bad == 0 and vol > 0 and islands == len(placed) and thin == 0
+    lo, hi = bounds(r)
+    print(f"STL {'ok' if good else 'NG'} {name}: size_mm={[round(b - a, 1) for a, b in zip(lo, hi)]} "
+          f"pieces={islands}/{len(placed)} open_edges={bad} zero_area={thin}")
+    for c in placed + [j, r]:
         bpy.data.objects.remove(c)
+    return good
 
 
 def material(name, rough, coat=0.0):
@@ -497,13 +527,10 @@ def main():
         print("MODE", mode)
         ok &= check(named)
         if mode == "print":
-            ribbed = union(copy(chassis), *ribs)
-            I = Matrix.Identity(4)
-            save_stl("body", [(body, I)])
-            save_stl("chassis", [(ribbed, I)])
-            save_stl("wheels", parts["wheel"])
-            save_stl("trim", parts["trim"])
-            save_stl("windows", parts["glass"])
+            flat = Matrix.Identity(4)
+            for name, items in (("body", [(body, flat)]), ("chassis", [(chassis, flat)]),
+                                ("wheels", parts["wheel"]), ("trim", parts["trim"]), ("windows", parts["glass"])):
+                ok &= save_stl(name, items, ribs)
         mats = {"body": material("body", 0.32, 0.6), "black": material("black", 0.75),
                 "glass": material("glass", 0.12), "cream": material("cream", 0.4)}
         objs = finish([("body", mats["body"], [body]),

@@ -22,12 +22,11 @@ scene = bpy.context.scene
 target = Vector((0, 0, 26))
 
 if VIEW == "exploded":
-    shift = {"body": 30, "chassis": -12, "windows": 62, "trim": 0}
+    shift = {"body": 30, "chassis": -12, "windows": 62, "trim": -12}
     for name, dz in shift.items():
         bpy.data.objects[name].location.z = dz
     # 飾りは、車台の高さのまま、1つずつ外へ離す
     trim = bpy.data.objects["trim"]
-    trim.location.z = -12
     bm = bmesh.new()
     bm.from_mesh(trim.data)
     left = set(bm.verts)
